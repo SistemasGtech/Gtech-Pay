@@ -20,6 +20,22 @@ export const supabase: SupabaseClient | null = isSupabaseEnabled
   ? createClient(url!, anonKey!, { auth: { persistSession: true, autoRefreshToken: true } })
   : null;
 
+/** O PostgREST devolve no máximo 1000 linhas por pedido. Sem paginar, o histórico corta os itens mais novos. */
+const PAGE_SIZE = 1000;
+
+async function fetchAllRows<T>(
+  query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await query(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) return rows;
+  }
+}
+
 export async function getCurrentStoreId(): Promise<string | null> {
   if (!supabase) return null;
   const { data: userData } = await supabase.auth.getUser();
@@ -45,7 +61,7 @@ export async function fetchDashboardData(): Promise<DashboardData> {
   const storeId = await getCurrentStoreId();
   if (!storeId) throw new Error('Loja não vinculada ao usuário. Faça cadastro novamente.');
 
-  const [storeRes, opRes, catRes, compRes, opcoesRes, prodRes, linksRes, vendasRes, itensRes] = await Promise.all([
+  const [storeRes, opRes, catRes, compRes, opcoesRes, prodRes, linksRes, vendasRows, itensRows] = await Promise.all([
     supabase.from('stores').select('*').eq('id', storeId).single(),
     supabase.from('operadores').select('*').eq('store_id', storeId),
     supabase.from('categorias').select('*').eq('store_id', storeId),
@@ -53,8 +69,16 @@ export async function fetchDashboardData(): Promise<DashboardData> {
     supabase.from('complemento_opcoes').select('*').order('sort_order').order('id'),
     supabase.from('produtos').select('*').eq('store_id', storeId),
     supabase.from('produto_complementos').select('*'),
-    supabase.from('vendas').select('*').eq('store_id', storeId).order('vendido_em', { ascending: false }),
-    supabase.from('venda_itens').select('*'),
+    fetchAllRows((from, to) =>
+      supabase
+        .from('vendas')
+        .select('*')
+        .eq('store_id', storeId)
+        .order('vendido_em', { ascending: false })
+        .order('id')
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) => supabase.from('venda_itens').select('*').order('id').range(from, to)),
   ]);
 
   if (storeRes.error) throw storeRes.error;
@@ -64,8 +88,6 @@ export async function fetchDashboardData(): Promise<DashboardData> {
   if (opcoesRes.error) throw opcoesRes.error;
   if (prodRes.error) throw prodRes.error;
   if (linksRes.error) throw linksRes.error;
-  if (vendasRes.error) throw vendasRes.error;
-  if (itensRes.error) throw itensRes.error;
 
   const compIds = new Set((compRes.data ?? []).map((c) => c.id));
   const complementos: Complemento[] = (compRes.data ?? []).map((c) => ({
@@ -106,7 +128,7 @@ export async function fetchDashboardData(): Promise<DashboardData> {
   }));
 
   const itensByVenda = new Map<string, Venda['itens']>();
-  for (const it of itensRes.data ?? []) {
+  for (const it of itensRows) {
     const list = itensByVenda.get(it.venda_id) ?? [];
     list.push({
       carrinhoItemId: it.id,
@@ -122,7 +144,7 @@ export async function fetchDashboardData(): Promise<DashboardData> {
     itensByVenda.set(it.venda_id, list);
   }
 
-  const vendas: Venda[] = (vendasRes.data ?? []).map((v) => ({
+  const vendas: Venda[] = vendasRows.map((v) => ({
     id: v.id,
     timestamp: Number(v.vendido_em),
     senha: v.senha,
