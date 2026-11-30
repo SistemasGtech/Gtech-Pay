@@ -78,6 +78,7 @@ import {
 import { syncPendingSales } from './lib/syncSales';
 import { clearResumoUnlockSession } from './lib/pdvFaturamentoPin';
 import { imprimirVenda } from './services/printService';
+import { PrintScheduler } from './lib/printScheduler';
 import { categoriaChipStyle, normalizeCategoriaCor, produtoCategoriaStyle } from './lib/categoriaUi';
 
 type Tab = 'vendas' | 'resumo' | 'recibos' | 'senha' | 'impressora' | 'atualizar';
@@ -129,7 +130,6 @@ function App() {
   const [vendas, setVendas] = useState<Venda[]>(() => loadVendas());
   const [ultimaVenda, setUltimaVenda] = useState<Venda | null>(null);
   const [printBusyId, setPrintBusyId] = useState<string | null>(null);
-  const printInFlightRef = useRef(false);
   const [toast, setToast] = useState('');
   const [etapaVenda, setEtapaVenda] = useState<EtapaVenda>('pedido');
   const [pendingCount, setPendingCount] = useState(() =>
@@ -170,23 +170,31 @@ function App() {
     setTimeout(() => setToast(''), 2500);
   };
 
-  const handleImprimirVenda = useCallback(
-    async (venda: Venda) => {
-      if (printInFlightRef.current) return;
-      printInFlightRef.current = true;
+  const lojaRef = useRef(loja);
+  lojaRef.current = loja;
+  const printerConfigRef = useRef(printerConfig);
+  printerConfigRef.current = printerConfig;
+
+  const printSchedulerRef = useRef<PrintScheduler<Venda> | null>(null);
+  if (!printSchedulerRef.current) {
+    printSchedulerRef.current = new PrintScheduler(async (venda) => {
       setPrintBusyId(venda.id);
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       try {
-        await imprimirVenda(venda, loja, printerConfig);
+        await imprimirVenda(venda, lojaRef.current, printerConfigRef.current);
       } catch (e) {
         notify(e instanceof Error ? e.message : 'Erro ao imprimir');
       } finally {
-        printInFlightRef.current = false;
         setPrintBusyId(null);
       }
-    },
-    [loja, printerConfig],
-  );
+    });
+  }
+
+  const handleImprimirVenda = useCallback((venda: Venda, origem: 'auto' | 'manual' = 'manual') => {
+    const scheduler = printSchedulerRef.current;
+    if (!scheduler) return Promise.resolve();
+    return origem === 'auto' ? scheduler.auto(venda) : scheduler.manual(venda);
+  }, []);
 
   const pushSenhaConfig = useCallback(
     (c: SenhaConfig) => {
@@ -588,7 +596,7 @@ function App() {
     }
 
     if (printerConfig.imprimirAutomatico) {
-      void handleImprimirVenda(venda);
+      void handleImprimirVenda(venda, 'auto');
     }
   };
 
@@ -1076,7 +1084,7 @@ function App() {
                     <button
                       type="button"
                       disabled={printBusyId === v.id}
-                      onClick={() => void handleImprimirVenda(v)}
+                      onClick={() => void handleImprimirVenda(v, 'manual')}
                       className="flex-1 min-w-[5rem] py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-xs font-bold"
                     >
                       {printBusyId === v.id ? 'Imprimindo…' : 'Imprimir'}
@@ -1526,7 +1534,7 @@ function App() {
               <button
                 type="button"
                 disabled={printBusyId === ultimaVenda.id}
-                onClick={() => void handleImprimirVenda(ultimaVenda)}
+                onClick={() => void handleImprimirVenda(ultimaVenda, 'manual')}
                 className="flex-1 py-2 bg-indigo-600 disabled:opacity-60 rounded-xl text-xs font-bold"
               >
                 {printBusyId === ultimaVenda.id ? 'Imprimindo…' : 'Reimprimir'}
