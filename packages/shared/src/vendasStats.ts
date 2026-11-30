@@ -55,6 +55,134 @@ export function totalItensVendidos(vendas: Venda[]): number {
   }, 0);
 }
 
+export interface CombinacaoVendida {
+  chave: string;
+  produtoId: string;
+  produto: string;
+  complementos: string[];
+  quantidade: number;
+  faturamento: number;
+}
+
+function acumularCombinacoes(vendas: Venda[]): CombinacaoVendida[] {
+  const map = new Map<string, CombinacaoVendida>();
+
+  for (const venda of vendas) {
+    for (const it of venda.itens || []) {
+      const complementos = (it.opcoes || []).map((o) => (o.nome || '').trim()).filter(Boolean);
+      const chaveOps = complementos
+        .map((nome) => nome.toLocaleLowerCase('pt-BR'))
+        .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+        .join('\u0001');
+      const produtoId = String(it.produtoId || it.nome);
+      const chave = `${produtoId}\u0001${chaveOps}`;
+      const qtd = it.quantidade || 1;
+      const fat = it.subtotal ?? (Number(it.precoUnitario) || 0) * qtd;
+      const prev = map.get(chave);
+      if (prev) {
+        prev.quantidade += qtd;
+        prev.faturamento += fat;
+      } else {
+        map.set(chave, {
+          chave,
+          produtoId,
+          produto: it.nome,
+          complementos,
+          quantidade: qtd,
+          faturamento: fat,
+        });
+      }
+    }
+  }
+
+  return [...map.values()].sort(
+    (a, b) => b.quantidade - a.quantidade || b.faturamento - a.faturamento || a.produto.localeCompare(b.produto, 'pt-BR'),
+  );
+}
+
+/** Agrupa cada item pelo produto e pelo conjunto de complementos, do mais vendido ao menos. */
+export function rankingCombinacoes(vendas: Venda[], limite = 10): CombinacaoVendida[] {
+  return acumularCombinacoes(vendas).slice(0, limite);
+}
+
+export interface RankingProdutoCombinacoes {
+  produtoId: string;
+  produto: string;
+  totalQuantidade: number;
+  combinacoes: CombinacaoVendida[];
+}
+
+export interface RankingCategoriaCombinacoes {
+  categoriaId: string;
+  categoriaNome: string;
+  cor: string;
+  totalQuantidade: number;
+  produtos: RankingProdutoCombinacoes[];
+}
+
+/** Cada produto do catálogo, com o ranking dos recheios ou combinações vendidos nele. */
+export function rankingCombinacoesPorCategoria(
+  vendas: Venda[],
+  produtos: Produto[],
+  categorias: Categoria[],
+  limitePorProduto = 8,
+): RankingCategoriaCombinacoes[] {
+  const produtoCategoria = new Map(produtos.map((p) => [String(p.id), p.categoriaId]));
+  const ordemProduto = new Map<string, number>();
+  produtos.forEach((p, index) => ordemProduto.set(`${p.categoriaId}:${p.id}`, index));
+
+  const porProduto = new Map<string, CombinacaoVendida[]>();
+  for (const combo of acumularCombinacoes(vendas)) {
+    const list = porProduto.get(combo.produtoId) ?? [];
+    list.push(combo);
+    porProduto.set(combo.produtoId, list);
+  }
+
+  const porCategoria = new Map<string, RankingProdutoCombinacoes[]>();
+  for (const [produtoId, combos] of porProduto) {
+    const categoriaId = produtoCategoria.get(produtoId) || '__sem_categoria__';
+    const ordenadas = [...combos].sort(
+      (a, b) => b.quantidade - a.quantidade || b.faturamento - a.faturamento,
+    );
+    const produto: RankingProdutoCombinacoes = {
+      produtoId,
+      produto: ordenadas[0]?.produto || produtoId,
+      totalQuantidade: ordenadas.reduce((s, c) => s + c.quantidade, 0),
+      combinacoes: ordenadas.slice(0, limitePorProduto),
+    };
+    const list = porCategoria.get(categoriaId) ?? [];
+    list.push(produto);
+    porCategoria.set(categoriaId, list);
+  }
+
+  for (const list of porCategoria.values()) {
+    list.sort((a, b) => {
+      const oa = ordemProduto.get(`${produtoCategoria.get(a.produtoId) || '__sem_categoria__'}:${a.produtoId}`) ?? 9999;
+      const ob = ordemProduto.get(`${produtoCategoria.get(b.produtoId) || '__sem_categoria__'}:${b.produtoId}`) ?? 9999;
+      if (oa !== ob) return oa - ob;
+      return a.produto.localeCompare(b.produto, 'pt-BR');
+    });
+  }
+
+  const ids = [
+    ...categorias.map((c) => c.id).filter((id) => porCategoria.has(id)),
+    ...(porCategoria.has('__sem_categoria__') ? ['__sem_categoria__'] : []),
+  ];
+  const meta = new Map(categorias.map((c) => [c.id, c]));
+
+  return ids.map((categoriaId) => {
+    const produtosCat = porCategoria.get(categoriaId) ?? [];
+    const cat = meta.get(categoriaId);
+    return {
+      categoriaId,
+      categoriaNome: categoriaId === '__sem_categoria__' ? 'Sem categoria' : cat?.nome?.trim() || 'Categoria',
+      cor: cat?.cor || '#6366f1',
+      totalQuantidade: produtosCat.reduce((s, p) => s + p.totalQuantidade, 0),
+      produtos: produtosCat,
+    };
+  });
+}
+
 export interface ResumoVendasPeriodo {
   ref: Date;
   labelMes: string;

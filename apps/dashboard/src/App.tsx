@@ -236,7 +236,9 @@ function App() {
         </header>
 
         <main className="flex-1 p-4 md:p-8 overflow-y-auto custom-scroll">
-          {nav === 'overview' && <OverviewPage vendas={vendas} loja={loja} />}
+          {nav === 'overview' && (
+            <OverviewPage vendas={vendas} loja={loja} produtos={produtos} categorias={categorias} />
+          )}
           {nav === 'usuarios' && (
             <UsuariosPage storeId={storeId} cloud={isSupabaseEnabled} onNotify={notify} />
           )}

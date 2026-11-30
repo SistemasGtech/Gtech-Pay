@@ -1,14 +1,26 @@
-import { useMemo } from 'react';
-import type { LojaInfo, Venda } from '@gtech/shared';
+import { useMemo, useState } from 'react';
+import type { Categoria, LojaInfo, Produto, Venda } from '@gtech/shared';
 import {
   faturamentoBrutoLiquido,
+  rankingCombinacoesPorCategoria,
   resumoVendas,
   vendasDoAno,
   vendasDoDia,
   vendasDoMes,
 } from '@gtech/shared';
 
-export function OverviewPage({ vendas, loja }: { vendas: Venda[]; loja: LojaInfo }) {
+export function OverviewPage({
+  vendas,
+  loja,
+  produtos,
+  categorias,
+}: {
+  vendas: Venda[];
+  loja: LojaInfo;
+  produtos: Produto[];
+  categorias: Categoria[];
+}) {
+  const [periodoRanking, setPeriodoRanking] = useState<'dia' | 'mes' | 'ano'>('mes');
   const resumo = resumoVendas(vendas);
   const hoje = vendasDoDia(vendas, resumo.ref);
   const ticketMedio = hoje.length ? resumo.faturamentoDiario / hoje.length : 0;
@@ -24,6 +36,12 @@ export function OverviewPage({ vendas, loja }: { vendas: Venda[]; loja: LojaInfo
   const recebimentoAno = useMemo(
     () => faturamentoBrutoLiquido(vendasDoAno(vendas, resumo.ref), loja),
     [vendas, resumo.ref, loja],
+  );
+  const vendasRanking =
+    periodoRanking === 'dia' ? hoje : periodoRanking === 'ano' ? vendasDoAno(vendas, resumo.ref) : vendasDoMes(vendas, resumo.ref);
+  const ranking = useMemo(
+    () => rankingCombinacoesPorCategoria(vendasRanking, produtos, categorias, 8),
+    [vendasRanking, produtos, categorias],
   );
 
   return (
@@ -62,6 +80,93 @@ export function OverviewPage({ vendas, loja }: { vendas: Venda[]; loja: LojaInfo
           <StatCard label="Vendas no mês" value={String(resumo.vendasMes)} accent="text-indigo-400" />
           <StatCard label="Ticket médio (hoje)" value={`R$ ${ticketMedio.toFixed(2)}`} accent="text-amber-400" />
         </div>
+      </section>
+
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="p-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800">
+          <div>
+            <h2 className="text-sm font-bold text-slate-200">Combinações que mais vendem</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Cada produto na ordem do cardápio, com o ranking dos recheios ou combinações.
+            </p>
+          </div>
+          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-bold">
+            {(
+              [
+                ['dia', 'Hoje'],
+                ['mes', 'Mês'],
+                ['ano', 'Ano'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setPeriodoRanking(id)}
+                className={`px-3 py-1.5 rounded-lg ${periodoRanking === id ? 'bg-indigo-600 text-white' : 'text-slate-400'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {ranking.length === 0 ? (
+          <p className="p-6 text-sm text-slate-500 text-center">Nenhuma combinação neste período.</p>
+        ) : (
+          <div className="divide-y divide-slate-800">
+            {ranking.map((cat) => (
+              <div key={cat.categoriaId}>
+                <div className="px-4 py-3 flex items-center gap-2 bg-slate-950">
+                  <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: cat.cor }} />
+                  <h3 className="text-sm font-black uppercase tracking-wide text-white truncate">{cat.categoriaNome}</h3>
+                  <span className="ml-auto text-sm font-mono font-bold text-slate-400 shrink-0">{cat.totalQuantidade} un.</span>
+                </div>
+                <div className="divide-y divide-slate-800">
+                  {cat.produtos.map((prod) => {
+                    const soProduto = prod.combinacoes.length === 1 && prod.combinacoes[0].complementos.length === 0;
+                    return (
+                      <div key={prod.produtoId}>
+                        <div className="px-4 py-3 flex items-center justify-between gap-4 bg-slate-800/40">
+                          <p className="text-base font-black text-white">{prod.produto}</p>
+                          <p className="font-mono text-base font-black text-white shrink-0">{prod.totalQuantidade}</p>
+                        </div>
+                        {!soProduto && (
+                          <ol>
+                            {prod.combinacoes.map((row, idx) => {
+                              const pct = prod.totalQuantidade ? (row.quantidade / prod.totalQuantidade) * 100 : 0;
+                              return (
+                                <li key={row.chave} className="px-4 py-3 border-t border-slate-800/80">
+                                  <div className="flex items-center gap-3">
+                                    <span
+                                      className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs font-black shrink-0 ${
+                                        idx === 0 ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                                      }`}
+                                    >
+                                      {idx + 1}
+                                    </span>
+                                    <p className="text-base text-slate-100 min-w-0 flex-1 leading-snug">
+                                      {row.complementos.length > 0 ? row.complementos.join(' + ') : 'Sem complemento'}
+                                    </p>
+                                    <p className="font-mono text-lg font-black text-indigo-300 w-12 text-right shrink-0">{row.quantidade}</p>
+                                  </div>
+                                  <div className="mt-2 ml-10 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full ${idx === 0 ? 'bg-amber-400' : 'bg-indigo-500'}`}
+                                      style={{ width: `${Math.max(pct, 2)}%` }}
+                                    />
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ol>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
